@@ -1,0 +1,18 @@
+[package]
+name = "kq8ed"
+description = "Map editor for King's Quest: Mask of Eternity"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+kq8-formats.workspace = true
+# winit window; FemtoVG (OpenGL) drawing with the software renderer as a fallback. No Qt.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software"] }
+# Native "choose folder" dialog (XDG portal on Linux, the system dialog on Windows).
+rfd = "0.18"
+# OpenGL calls for the 3D view (the same binding Slint's own renderer uses).
+glow = "0.18"
+
+[build-dependencies]
+slint-build = "1.19"

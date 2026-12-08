@@ -1,0 +1,5 @@
+/target/
+# Never commit game data or anything extracted from it.
+/extracted/
+/out/
+*.vol

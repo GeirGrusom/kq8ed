@@ -1,0 +1,959 @@
+import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Slider } from "std-widgets.slint";
+
+export struct MaterialRow {
+    // Ground material number.
+    index: int,
+    name: string,
+    swatch: image,
+}
+
+export struct ObjectRow {
+    // Index into the world's object list.
+    index: int,
+    name: string,
+    detail: string,
+    color: color,
+    placed: bool,
+}
+
+export struct MapLabel {
+    x: length,
+    y: length,
+    text: string,
+    color: color,
+}
+
+export struct MapDot {
+    x: length,
+    y: length,
+    size: length,
+    color: color,
+}
+
+export struct Property {
+    key: string,
+    value: string,
+}
+
+component Heading inherits Text {
+    font-size: 11px;
+    font-weight: 600;
+    color: Palette.foreground.transparentize(45%);
+}
+
+component Field inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in-out property <string> text;
+    callback accepted();
+    spacing: 6px;
+    height: 30px;
+    Text {
+        text: root.label;
+        width: 34px;
+        vertical-alignment: center;
+        color: Palette.foreground.transparentize(30%);
+    }
+
+    LineEdit {
+        text <=> root.text;
+        enabled: root.enabled;
+        horizontal-stretch: 1;
+        accepted => {
+            root.accepted();
+        }
+    }
+}
+
+component Layer inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> color;
+    in-out property <bool> checked;
+    callback toggled();
+    spacing: 4px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
+            background: root.color;
+        }
+    }
+
+    CheckBox {
+        text: root.text;
+        checked <=> root.checked;
+        toggled => {
+            root.toggled();
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: (root.dirty ? "● " : "") + (root.world-name == "" ? "" : root.world-name + " – ") + "KQ8 Map Editor";
+    preferred-width: 1700px;
+    preferred-height: 860px;
+    min-width: 900px;
+    min-height: 560px;
+
+    // The install and its worlds.
+    in property <[string]> worlds;
+    in-out property <int> world-index: -1;
+    in property <string> world-name;
+    in property <bool> has-game;
+
+    // The map.
+    in property <image> map-image;
+    in property <[MapLabel]> labels;
+    in property <[MapDot]> dots;
+    in-out property <[bool]> layers: [true, true, true, true, true, true];
+    in-out property <bool> show-labels: true;
+    in-out property <bool> show-ground: true;
+    in-out property <bool> game-light: true;
+
+    // The object list.
+    in property <[ObjectRow]> objects;
+    in property <string> list-summary;
+    in-out property <string> filter;
+    in property <int> selected: -1;
+    // The list shows the files that can be added instead of the world's objects.
+    in-out property <bool> library-mode;
+    // Library row the next click on the map places.
+    in property <int> armed: -1;
+    // Row of the object list to bring into view; set by the program.
+    in property <int> reveal-row: -1;
+
+    // The selected object.
+    in property <string> sel-name;
+    in property <string> sel-class;
+    in property <string> sel-origin;
+    in property <string> sel-note;
+    in property <bool> sel-movable;
+    in property <bool> sel-copyable;
+    in property <bool> sel-can-unique;
+    in property <bool> sel-can-add-value;
+    in property <string> sel-shared-note;
+    // Text of the "add a value" row.
+    property <string> new-key;
+    property <string> new-value;
+    in-out property <string> sel-x;
+    in-out property <string> sel-y;
+    in-out property <string> sel-z;
+    in-out property <string> sel-dir-x;
+    in-out property <string> sel-dir-y;
+    in-out property <string> sel-dir-z;
+    in property <[Property]> sel-props;
+
+    // Tools: 0 objects, 1 paint ground textures, 2 sculpt heights.
+    in-out property <int> tool: 0;
+    // Brush radius in ground squares, and strength 1-10.
+    in-out property <float> brush-size: 1;
+    in-out property <float> brush-strength: 4;
+    // 0 raise, 1 lower, 2 smooth, 3 flatten.
+    // 4 fill, 5 drain, 6 level: the water's surface only.
+    in-out property <int> sculpt-mode: 0;
+    in-out property <bool> follow-ground: true;
+    in property <[MaterialRow]> materials;
+    in-out property <int> material: 0;
+
+    // State of the document.
+    in property <bool> dirty;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <string> status;
+    in property <string> cursor-text;
+
+    callback choose-game();
+    callback world-chosen(index: int);
+    callback canvas-resized(width: length, height: length);
+    // kind: 0 down, 1 up, 2 move, 3 cancel. button: 0 left, 1 right, 2 middle.
+    callback pointer(kind: int, button: int, x: length, y: length);
+    callback scrolled(x: length, y: length, delta: length);
+    callback key(name: string, control: bool, shift: bool) -> bool;
+    // A key was let go ("" when the map loses the keyboard: all of them).
+    callback key-up(name: string);
+    callback row-clicked(index: int);
+    callback library-toggled();
+    callback filter-edited(text: string);
+    callback view-options-changed();
+    callback place-accepted();
+    callback tool-changed();
+    in-out property <bool> three-d: false;
+    callback view-mode-changed();
+    callback brush-changed();
+    callback save();
+    callback duplicate();
+    callback value-accepted(key: string, text: string);
+    callback make-unique();
+    callback delete();
+    callback undo();
+    callback redo();
+    callback fit-view();
+
+    changed reveal-row => {
+        if (root.reveal-row >= 0) {
+            list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height / 2 - root.reveal-row * 26px - 13px));
+        }
+    }
+
+    public function focus-map() {
+        scope.focus();
+    }
+
+    VerticalLayout {
+        // Toolbar.
+        Rectangle {
+            background: Palette.alternate-background;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                Button {
+                    text: "Folder…";
+                    clicked => {
+                        root.choose-game();
+                    }
+                }
+
+                ComboBox {
+                    width: 130px;
+                    model: root.worlds;
+                    current-index <=> root.world-index;
+                    enabled: root.has-game;
+                    selected => {
+                        root.world-chosen(self.current-index);
+                    }
+                }
+
+                Button {
+                    text: "Save";
+                    primary: root.dirty;
+                    enabled: root.dirty;
+                    clicked => {
+                        root.save();
+                    }
+                }
+
+                Button {
+                    text: "Undo";
+                    enabled: root.can-undo;
+                    clicked => {
+                        root.undo();
+                    }
+                }
+
+                Button {
+                    text: "Redo";
+                    enabled: root.can-redo;
+                    clicked => {
+                        root.redo();
+                    }
+                }
+
+                Button {
+                    text: "Fit";
+                    clicked => {
+                        root.fit-view();
+                    }
+                }
+
+                Rectangle {
+                    width: 4px;
+                }
+
+                Button {
+                    text: "Objects";
+                    primary: root.tool == 0;
+                    clicked => {
+                        root.tool = 0;
+                        root.tool-changed();
+                    }
+                }
+
+                Button {
+                    text: "Paint";
+                    primary: root.tool == 1;
+                    clicked => {
+                        root.tool = 1;
+                        root.tool-changed();
+                    }
+                }
+
+                Button {
+                    text: "Sculpt";
+                    primary: root.tool == 2;
+                    clicked => {
+                        root.tool = 2;
+                        root.tool-changed();
+                    }
+                }
+
+                Rectangle {
+                    width: 4px;
+                }
+
+                Button {
+                    text: "3D";
+                    primary: root.three-d;
+                    clicked => {
+                        root.three-d = !root.three-d;
+                        root.view-mode-changed();
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Layer {
+                    text: "Buildings";
+                    color: #ecb454;
+                    checked: root.layers[0];
+                    toggled => {
+                        root.layers[0] = self.checked;
+                        root.view-options-changed();
+                    }
+                }
+
+                Layer {
+                    text: "Objects";
+                    color: #eeeeee;
+                    checked: root.layers[1];
+                    toggled => {
+                        root.layers[1] = self.checked;
+                        root.view-options-changed();
+                    }
+                }
+
+                Layer {
+                    text: "Monsters";
+                    color: #ff5c5c;
+                    checked: root.layers[2];
+                    toggled => {
+                        root.layers[2] = self.checked;
+                        root.view-options-changed();
+                    }
+                }
+
+                Layer {
+                    text: "Triggers";
+                    color: #c882ff;
+                    checked: root.layers[3];
+                    toggled => {
+                        root.layers[3] = self.checked;
+                        root.view-options-changed();
+                    }
+                }
+
+                Layer {
+                    text: "Effects";
+                    color: #6edca0;
+                    checked: root.layers[4];
+                    toggled => {
+                        root.layers[4] = self.checked;
+                        root.view-options-changed();
+                    }
+                }
+
+                Layer {
+                    text: "Player";
+                    color: #40dcff;
+                    checked: root.layers[5];
+                    toggled => {
+                        root.layers[5] = self.checked;
+                        root.view-options-changed();
+                    }
+                }
+
+                CheckBox {
+                    text: "Ground";
+                    checked <=> root.show-ground;
+                    toggled => {
+                        root.view-options-changed();
+                    }
+                }
+
+                CheckBox {
+                    text: "Game light";
+                    checked <=> root.game-light;
+                    toggled => {
+                        root.view-options-changed();
+                    }
+                }
+
+                CheckBox {
+                    text: "Names";
+                    checked <=> root.show-labels;
+                    toggled => {
+                        root.view-options-changed();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Object list.
+            Rectangle {
+                width: 270px;
+                background: Palette.background;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 32px;
+                        Button {
+                            text: "In this world";
+                            primary: !root.library-mode;
+                            horizontal-stretch: 1;
+                            clicked => {
+                                root.library-mode = false;
+                                root.library-toggled();
+                            }
+                        }
+
+                        Button {
+                            text: "Add object";
+                            primary: root.library-mode;
+                            horizontal-stretch: 1;
+                            clicked => {
+                                root.library-mode = true;
+                                root.library-toggled();
+                            }
+                        }
+                    }
+
+                    LineEdit {
+                        placeholder-text: root.library-mode ? "Filter object files" : "Filter objects";
+                        text <=> root.filter;
+                        edited(text) => {
+                            root.filter-edited(text);
+                        }
+                    }
+
+                    Heading {
+                        text: root.list-summary;
+                    }
+
+                    list := ListView {
+                        vertical-stretch: 1;
+                        for row in root.objects: Rectangle {
+                            height: 26px;
+                            border-radius: 4px;
+                            background: row.index == (root.library-mode ? root.armed : root.selected) ? Palette.accent-background.transparentize(55%) : row-touch.has-hover ? Palette.foreground.transparentize(92%) : transparent;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 7px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: row.placed ? row.color : transparent;
+                                        border-width: 1px;
+                                        border-color: row.color;
+                                    }
+                                }
+
+                                Text {
+                                    text: row.name;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+
+                                Text {
+                                    text: row.detail;
+                                    vertical-alignment: center;
+                                    font-size: 11px;
+                                    color: Palette.foreground.transparentize(50%);
+                                    overflow: elide;
+                                    max-width: 110px;
+                                }
+                            }
+
+                            row-touch := TouchArea {
+                                clicked => {
+                                    root.row-clicked(row.index);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The map.
+            Rectangle {
+                horizontal-stretch: 1;
+                background: #181a1f;
+                clip: true;
+                changed width => {
+                    root.canvas-resized(self.width, self.height);
+                }
+                changed height => {
+                    root.canvas-resized(self.width, self.height);
+                }
+                Image {
+                    source: root.map-image;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: fill;
+                }
+
+                for dot in root.dots: Rectangle {
+                    x: dot.x - dot.size / 2;
+                    y: dot.y - dot.size / 2;
+                    width: dot.size;
+                    height: dot.size;
+                    border-radius: dot.size / 2;
+                    background: dot.color;
+                    border-width: 1.5px;
+                    border-color: #000000d8;
+                }
+
+                for label in root.labels: Text {
+                    x: label.x;
+                    y: label.y;
+                    text: label.text;
+                    font-size: 11px;
+                    color: label.color;
+                    stroke: #000000d0;
+                    stroke-width: 2px;
+                    stroke-style: outside;
+                }
+
+                if !root.has-game: Text {
+                    text: "Choose your King's Quest: Mask of Eternity folder with “Folder…”";
+                    color: #c0c4cc;
+                    font-size: 15px;
+                }
+
+                scope := FocusScope {
+                    key-released(event) => {
+                        root.key-up(event.text);
+                        reject
+                    }
+                    focus-changed-event => {
+                        if (!self.has-focus) {
+                            root.key-up("");
+                        }
+                    }
+                    key-pressed(event) => {
+                        root.key(event.text == Key.LeftArrow ? "left" : event.text == Key.RightArrow ? "right" : event.text == Key.UpArrow ? "up" : event.text == Key.DownArrow ? "down" : event.text == Key.Escape ? "escape" : event.text == Key.Delete ? "delete" : event.text, event.modifiers.control, event.modifiers.shift) ? accept : reject
+                    }
+                    TouchArea {
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                scope.focus();
+                            }
+                            root.pointer(event.kind == PointerEventKind.down ? 0 : event.kind == PointerEventKind.up ? 1 : event.kind == PointerEventKind.move ? 2 : 3, event.button == PointerEventButton.right ? 1 : event.button == PointerEventButton.middle ? 2 : 0, self.mouse-x, self.mouse-y);
+                        }
+                        scroll-event(event) => {
+                            root.scrolled(self.mouse-x, self.mouse-y, event.delta-y);
+                            accept
+                        }
+                    }
+                }
+            }
+
+            // Selected object.
+            Rectangle {
+                width: 300px;
+                background: Palette.background;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    if root.tool == 1: VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Paint ground";
+                            font-size: 16px;
+                            font-weight: 600;
+                        }
+
+                        Text {
+                            text: "Drag on the map to lay the chosen texture, one ground square at a time. Right-click picks the texture under the pointer. Middle-drag pans.";
+                            wrap: word-wrap;
+                            font-size: 12px;
+                            color: Palette.foreground.transparentize(40%);
+                        }
+
+                        Heading {
+                            text: root.brush-size < 0.5 ? "BRUSH: ONE SQUARE" : "BRUSH RADIUS: " + round(root.brush-size * 10) / 10 + " SQUARES";
+                        }
+
+                        Slider {
+                            minimum: 0;
+                            maximum: 12;
+                            value <=> root.brush-size;
+                            changed(v) => {
+                                root.brush-changed();
+                            }
+                        }
+
+                        Heading {
+                            text: "TEXTURE";
+                        }
+
+                        ListView {
+                            vertical-stretch: 1;
+                            for row in root.materials: Rectangle {
+                                height: 48px;
+                                border-radius: 4px;
+                                background: row.index == root.material ? Palette.accent-background.transparentize(55%) : material-touch.has-hover ? Palette.foreground.transparentize(92%) : transparent;
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 10px;
+                                    Image {
+                                        source: row.swatch;
+                                        width: 40px;
+                                        height: 40px;
+                                        image-rendering: pixelated;
+                                    }
+
+                                    Text {
+                                        text: row.name;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+
+                                    Text {
+                                        text: row.index;
+                                        vertical-alignment: center;
+                                        font-size: 11px;
+                                        color: Palette.foreground.transparentize(50%);
+                                    }
+                                }
+
+                                material-touch := TouchArea {
+                                    clicked => {
+                                        root.material = row.index;
+                                        root.brush-changed();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.tool == 2: VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: "Sculpt";
+                            font-size: 16px;
+                            font-weight: 600;
+                        }
+
+                        Text {
+                            text: "Hold the button on the map to change the ground's height. The lines join points of equal height. Middle- or right-drag pans.";
+                            wrap: word-wrap;
+                            font-size: 12px;
+                            color: Palette.foreground.transparentize(40%);
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            height: 32px;
+                            for name[i] in ["Raise", "Lower", "Smooth", "Flatten"]: Button {
+                                text: name;
+                                primary: root.sculpt-mode == i;
+                                horizontal-stretch: 1;
+                                clicked => {
+                                    root.sculpt-mode = i;
+                                    root.brush-changed();
+                                }
+                            }
+                        }
+
+                        Heading {
+                            text: "WATER";
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            height: 32px;
+                            for name[i] in ["Fill", "Drain", "Level"]: Button {
+                                text: name;
+                                primary: root.sculpt-mode == i + 4;
+                                horizontal-stretch: 1;
+                                clicked => {
+                                    root.sculpt-mode = i + 4;
+                                    root.brush-changed();
+                                }
+                            }
+                        }
+
+                        Heading {
+                            text: "BRUSH RADIUS: " + round(max(root.brush-size, 0.75) * 10) / 10 + " SQUARES";
+                        }
+
+                        Slider {
+                            minimum: 0;
+                            maximum: 12;
+                            value <=> root.brush-size;
+                            changed(v) => {
+                                root.brush-changed();
+                            }
+                        }
+
+                        Heading {
+                            text: "STRENGTH: " + round(root.brush-strength);
+                        }
+
+                        Slider {
+                            minimum: 1;
+                            maximum: 10;
+                            value <=> root.brush-strength;
+                            changed(v) => {
+                                root.brush-changed();
+                            }
+                        }
+
+                        CheckBox {
+                            text: "Objects follow the ground";
+                            checked <=> root.follow-ground;
+                            toggled => {
+                                root.brush-changed();
+                            }
+                        }
+
+                        Text {
+                            text: "Flatten pulls the ground towards the height where the stroke begins. Under water the bed moves with the surface, so the water keeps its depth.\n\nThe water brushes move only the surface: Fill raises it, Drain lowers it as far as the bed, Level pulls it to its height where the stroke begins and floods lower land. The status bar shows the depth under the pointer; what looks like water is the texture, which Paint lays.\n\nWith “Objects follow the ground”, objects that have a height of their own keep their height above the land when a stroke ends. The game's pre-made light and shadow maps are not updated.";
+                            wrap: word-wrap;
+                            font-size: 12px;
+                            color: Palette.foreground.transparentize(40%);
+                        }
+                    }
+                    if root.tool == 0 && root.selected < 0: Text {
+                        text: "Nothing selected.\n\nClick an object on the map or in the list.\nDrag it to move it; the wheel zooms, dragging the ground pans.";
+                        wrap: word-wrap;
+                        color: Palette.foreground.transparentize(40%);
+                    }
+                    if root.tool == 0 && root.selected >= 0: VerticalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        Text {
+                            text: root.sel-name;
+                            font-size: 16px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.sel-class;
+                            color: Palette.foreground.transparentize(30%);
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.sel-origin;
+                            font-size: 11px;
+                            color: Palette.foreground.transparentize(50%);
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        Heading {
+                            text: "POSITION";
+                        }
+
+                        Field {
+                            label: "X";
+                            text <=> root.sel-x;
+                            enabled: root.sel-movable;
+                            accepted => {
+                                root.place-accepted();
+                            }
+                        }
+
+                        Field {
+                            label: "Y";
+                            text <=> root.sel-y;
+                            enabled: root.sel-movable;
+                            accepted => {
+                                root.place-accepted();
+                            }
+                        }
+
+                        Field {
+                            label: "Z";
+                            text <=> root.sel-z;
+                            enabled: root.sel-movable;
+                            accepted => {
+                                root.place-accepted();
+                            }
+                        }
+
+                        Heading {
+                            text: "TURN (RADIANS)";
+                        }
+
+                        Field {
+                            label: "dirX";
+                            text <=> root.sel-dir-x;
+                            enabled: root.sel-movable;
+                            accepted => {
+                                root.place-accepted();
+                            }
+                        }
+
+                        Field {
+                            label: "dirY";
+                            text <=> root.sel-dir-y;
+                            enabled: root.sel-movable;
+                            accepted => {
+                                root.place-accepted();
+                            }
+                        }
+
+                        Field {
+                            label: "dirZ";
+                            text <=> root.sel-dir-z;
+                            enabled: root.sel-movable;
+                            accepted => {
+                                root.place-accepted();
+                            }
+                        }
+
+                        Text {
+                            text: root.sel-note;
+                            font-size: 11px;
+                            color: Palette.foreground.transparentize(40%);
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            height: 32px;
+                            Button {
+                                text: "Duplicate";
+                                enabled: root.sel-copyable;
+                                clicked => {
+                                    root.duplicate();
+                                }
+                            }
+
+                            Button {
+                                text: "Delete";
+                                enabled: root.sel-copyable;
+                                clicked => {
+                                    root.delete();
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 4px;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            height: 32px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Heading {
+                                    text: "FILE VALUES";
+                                }
+                            }
+
+                            Button {
+                                text: "Make unique";
+                                enabled: root.sel-can-unique;
+                                clicked => {
+                                    root.make-unique();
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: root.sel-shared-note;
+                            font-size: 11px;
+                            color: Palette.foreground.transparentize(40%);
+                            wrap: word-wrap;
+                        }
+
+                        if root.sel-can-add-value: HorizontalLayout {
+                            spacing: 6px;
+                            height: 32px;
+                            LineEdit {
+                                placeholder-text: "new name";
+                                text <=> root.new-key;
+                                width: 110px;
+                            }
+
+                            LineEdit {
+                                placeholder-text: "value, then Enter";
+                                text <=> root.new-value;
+                                horizontal-stretch: 1;
+                                accepted(text) => {
+                                    if (root.new-key != "" && text != "") {
+                                        root.value-accepted(root.new-key, text);
+                                        root.new-key = "";
+                                        root.new-value = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.tool == 0: ListView {
+                        vertical-stretch: 1;
+                        for property in root.sel-props: HorizontalLayout {
+                            height: 36px;
+                            spacing: 6px;
+                            padding-bottom: 4px;
+                            Text {
+                                text: property.key;
+                                width: 104px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: Palette.foreground.transparentize(35%);
+                            }
+
+                            LineEdit {
+                                text: property.value;
+                                font-size: 12px;
+                                horizontal-stretch: 1;
+                                accepted(text) => {
+                                    root.value-accepted(property.key, text);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Status bar.
+        Rectangle {
+            height: 26px;
+            background: Palette.alternate-background;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 12px;
+                Text {
+                    text: root.status;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: root.cursor-text;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    color: Palette.foreground.transparentize(30%);
+                }
+            }
+        }
+    }
+}

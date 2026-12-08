@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/kq8-formats", "crates/kq8ed"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+kq8-formats = { path = "crates/kq8-formats" }
+# PKWARE DCL "implode" decompression, used by the game's VOL archives.
+explode = "0.1.2"
+
+# Unpacking archives byte by byte is slow unoptimised; keep dependencies fast in dev builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.kq8-formats]
+opt-level = 2
+
+# The editor draws the map itself; unoptimised that is ten times slower.
+[profile.dev.package.kq8ed]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true

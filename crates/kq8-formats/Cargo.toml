@@ -1,0 +1,9 @@
+[package]
+name = "kq8-formats"
+description = "Readers and writers for King's Quest: Mask of Eternity data files"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+explode.workspace = true
